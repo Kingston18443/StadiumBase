@@ -1,0 +1,227 @@
+
+name: StadiumBase 2.0 Enrichment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install requests
+
+      - name: Enrich stadiums
+        run: |
+          python <<'PY'
+          import requests
+          import json
+          import time
+          from urllib.parse import quote
+
+          session = requests.Session()
+          session.headers.update({
+              "User-Agent": "StadiumBase/2.0 (https://github.com/Kingston18443/StadiumBase)"
+          })
+
+          with open("stadiums.json", encoding="utf-8") as f:
+              venues = json.load(f)
+
+          def fetch(ids, props):
+              for attempt in range(3):
+                  try:
+                      r = session.get(
+                          "https://www.wikidata.org/w/api.php",
+                          params={
+                              "action": "wbgetentities",
+                              "ids": "|".join(ids),
+                              "props": props,
+                              "languages": "en",
+                              "format": "json"
+                          },
+                          timeout=60
+                      )
+                      r.raise_for_status()
+                      return r.json()["entities"]
+                  except Exception as e:
+                      print(e, flush=True)
+                      time.sleep(5 * (attempt + 1))
+              return {}
+
+          properties = {
+              "P17": "country",
+              "P131": "city",
+              "P1083": "capacity",
+              "P1619": "opened",
+              "P571": "founded",
+              "P18": "image",
+              "P625": "coords",
+              "P466": "team",
+              "P127": "owner",
+              "P137": "operator",
+              "P84": "architect",
+              "P641": "sport",
+              "P118": "league",
+              "P969": "address",
+              "P856": "website",
+              "P1448": "officialName",
+              "P149": "architecture",
+              "P31": "type"
+          }
+
+          def claims(entity, prop):
+              return [
+                  c["mainsnak"]["datavalue"]["value"]
+                  for c in entity.get("claims", {}).get(prop, [])
+                  if c.get("rank") != "deprecated"
+                  and "datavalue" in c.get("mainsnak", {})
+              ]
+
+          labels = {}
+
+          def convert(value, prop):
+              if isinstance(value, str):
+                  if prop == "P18":
+                      return "https://commons.wikimedia.org/wiki/Special:FilePath/" + quote(value) + "?width=800"
+                  return value
+
+              if isinstance(value, dict):
+                  if "id" in value:
+                      return labels.get(value["id"], "")
+                  if "time" in value:
+                      return value["time"].lstrip("+").split("T")[0]
+                  if "amount" in value:
+                      return value["amount"].lstrip("+")
+                  if "latitude" in value:
+                      return str(value["latitude"]) + "," + str(value["longitude"])
+                  if "text" in value:
+                      return value["text"]
+
+              return ""
+
+          by_id = {}
+
+          for venue in venues:
+              qid = str(venue.get("qid") or venue.get("id", ""))
+              if qid.startswith("Q") and qid[1:].isdigit():
+                  by_id[qid] = venue
+
+          ids = list(by_id)
+          enriched = 0
+
+          print("Total venues:", len(venues), flush=True)
+
+          for start in range(0, len(ids), 50):
+              group = ids[start:start+50]
+
+              entities = fetch(
+                  group,
+                  "labels|descriptions|claims|aliases"
+              )
+
+              related = set()
+
+              for entity in entities.values():
+                  for prop in properties:
+                      for value in claims(entity, prop):
+                          if isinstance(value, dict) and "id" in value:
+                              related.add(value["id"])
+
+              missing = sorted(related - set(labels))
+
+              for i in range(0, len(missing), 50):
+                  results = fetch(missing[i:i+50], "labels")
+
+                  for qid, entity in results.items():
+                      labels[qid] = entity.get(
+                          "labels", {}
+                      ).get("en", {}).get("value", "")
+
+              for qid, entity in entities.items():
+                  if qid not in by_id or "missing" in entity:
+                      continue
+
+                  venue = by_id[qid]
+
+                  description = entity.get(
+                      "descriptions", {}
+                  ).get("en", {}).get("value")
+
+                  if description:
+                      venue["description"] = description
+
+                  aliases = entity.get("aliases", {}).get("en", [])
+
+                  if aliases:
+                      venue["alternateNames"] = " / ".join(
+                          a["value"] for a in aliases
+                      )
+
+                  for prop, field in properties.items():
+                      values = [
+                          convert(v, prop)
+                          for v in claims(entity, prop)
+                      ]
+
+                      values = list(dict.fromkeys(
+                          v for v in values if v
+                      ))
+
+                      if not values:
+                          continue
+
+                      if field == "capacity":
+                          try:
+                              venue[field] = int(float(values[0]))
+                          except ValueError:
+                              pass
+
+                      elif field in [
+                          "image", "coords", "opened", "website"
+                      ]:
+                          venue[field] = values[0]
+
+                      else:
+                          venue[field] = " / ".join(values)
+
+                  enriched += 1
+
+              print(
+                  "Enriched:", enriched, "/", len(ids),
+                  flush=True
+              )
+
+              time.sleep(1)
+
+          if enriched == 0:
+              raise RuntimeError("No venues enriched")
+
+          with open("stadiums.json", "w", encoding="utf-8") as f:
+              json.dump(
+                  venues, f,
+                  ensure_ascii=False,
+                  indent=2
+              )
+
+          print("FINAL VENUES:", len(venues))
+          print("ENRICHED:", enriched)
+          PY
+
+      - name: Save database
+        run: |
+          git config user.name "StadiumBase Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add stadiums.json
+          git diff --cached --quiet || git commit -m "Enrich StadiumBase database"
+          git push
+          
