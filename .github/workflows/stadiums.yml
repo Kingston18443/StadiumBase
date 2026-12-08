@@ -1,0 +1,182 @@
+
+name: Import Stadiums
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-stadiums:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Import stadium database
+        run: |
+          python <<'PY'
+          import requests
+          import json
+          import time
+          import os
+
+          path = "stadiums.json"
+
+          try:
+              with open(path) as f:
+                  venues = json.load(f)
+          except (FileNotFoundError, json.JSONDecodeError):
+              venues = []
+
+          headers = {
+              "User-Agent": "StadiumBase/1.0 (https://github.com/Kingston18443/StadiumBase)",
+              "Accept": "application/sparql-results+json"
+          }
+
+          def normalize(name):
+              return name.lower().strip().replace("_", " ")
+
+          existing = {
+              normalize(v.get("wiki") or v["name"]): v
+              for v in venues
+          }
+
+          imported = 0
+          successful = 0
+
+          for offset in range(0, 10000, 250):
+              query = """
+              SELECT ?venue ?venueLabel ?countryLabel
+                     ?capacity ?article
+              WHERE {
+                {
+                  SELECT DISTINCT ?venue WHERE {
+                    ?venue wdt:P31 wd:Q483110.
+                  }
+                  ORDER BY ?venue
+                  LIMIT 250
+                  OFFSET %d
+                }
+                OPTIONAL { ?venue wdt:P17 ?country. }
+                OPTIONAL { ?venue wdt:P1083 ?capacity. }
+                OPTIONAL {
+                  ?article schema:about ?venue;
+                  schema:isPartOf <https://en.wikipedia.org/>.
+                }
+                SERVICE wikibase:label {
+                  bd:serviceParam wikibase:language "en".
+                }
+              }
+              """ % offset
+
+              print("Importing batch:", offset, flush=True)
+
+              response = None
+
+              for attempt in range(3):
+                  try:
+                      response = requests.get(
+                          "https://query.wikidata.org/sparql",
+                          params={"query": query, "format": "json"},
+                          headers=headers,
+                          timeout=90
+                      )
+                      response.raise_for_status()
+                      break
+                  except requests.RequestException as error:
+                      print(error, flush=True)
+                      response = None
+                      time.sleep(10 * (attempt + 1))
+
+              if response is None:
+                  print("Batch failed. Stopping import.")
+                  break
+
+              rows = response.json()["results"]["bindings"]
+              successful += 1
+
+              if not rows:
+                  break
+
+              seen = set()
+
+              for row in rows:
+                  def get(key):
+                      return row.get(key, {}).get("value", "")
+
+                  qid = get("venue").split("/")[-1]
+
+                  if qid in seen:
+                      continue
+
+                  seen.add(qid)
+                  name = get("venueLabel")
+
+                  if not name or name == qid:
+                      continue
+
+                  from urllib.parse import unquote
+
+                  wiki = unquote(
+                      get("article").split("/wiki/")[-1]
+                  ).replace("_", " ") if get("article") else ""
+
+                  key = normalize(wiki or name)
+
+                  if key in existing:
+                      continue
+
+                  venue = {
+                      "id": qid,
+                      "qid": qid,
+                      "name": name,
+                      "country": get("countryLabel"),
+                      "capacity": int(float(get("capacity") or 0)),
+                      "wiki": wiki,
+                      "type": "Stadium",
+                      "league": "",
+                      "sport": "",
+                      "city": ""
+                  }
+
+                  venues.append(venue)
+                  existing[key] = venue
+                  imported += 1
+
+              print("Total venues:", len(venues), flush=True)
+
+              if len(seen) < 250:
+                  break
+
+              time.sleep(3)
+
+          if successful == 0:
+              raise RuntimeError("No successful Wikidata requests")
+
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(venues, f, ensure_ascii=False, indent=2)
+
+          print("New stadiums:", imported)
+          print("Database total:", len(venues))
+          PY
+
+      - name: Save stadium database
+        run: |
+          git config user.name "StadiumBase Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add stadiums.json
+          git diff --cached --quiet || git commit -m "Update worldwide stadium database"
+          git push
+          
