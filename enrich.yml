@@ -1,0 +1,348 @@
+name: StadiumBase 2.0 Enrichment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Expand and enrich database
+        run: |
+          python <<'PY'
+          import requests
+          import json
+          import time
+          import re
+          from urllib.parse import unquote, quote
+
+          session = requests.Session()
+          session.headers.update({
+              "User-Agent": "StadiumBase/2.0 (https://github.com/Kingston18443/StadiumBase)"
+          })
+
+          with open("stadiums.json", encoding="utf-8") as f:
+              venues = json.load(f)
+
+          def normalize(s):
+              return str(s or "").lower().replace("_", " ").strip()
+
+          def get_json(url, params):
+              for attempt in range(3):
+                  try:
+                      r = session.get(url, params=params, timeout=90)
+                      r.raise_for_status()
+                      return r.json()
+                  except Exception as e:
+                      print(e, flush=True)
+                      time.sleep(5 * (attempt + 1))
+              return None
+
+          def sparql(query):
+              data = get_json(
+                  "https://query.wikidata.org/sparql",
+                  {"query": query, "format": "json"}
+              )
+              if data is None:
+                  return None
+              return data["results"]["bindings"]
+
+          by_qid = {
+              v["qid"]: v for v in venues if v.get("qid")
+          }
+
+          by_wiki = {
+              normalize(v["wiki"]): v
+              for v in venues if v.get("wiki")
+          }
+
+          print("Starting venues:", len(venues), flush=True)
+
+          types = {
+              "Q483110": "Stadium",
+              "Q641226": "Arena",
+              "Q1076486": "Sports venue"
+          }
+
+          for type_id, type_name in types.items():
+              offset = 0
+
+              while offset < 20000:
+                  query = """
+                  SELECT ?venue ?venueLabel ?article
+                  WHERE {
+                    {
+                      SELECT DISTINCT ?venue WHERE {
+                        ?venue wdt:P31 wd:%s.
+                      }
+                      ORDER BY ?venue
+                      LIMIT 500
+                      OFFSET %d
+                    }
+                    OPTIONAL {
+                      ?article schema:about ?venue;
+                      schema:isPartOf <https://en.wikipedia.org/>.
+                    }
+                    SERVICE wikibase:label {
+                      bd:serviceParam wikibase:language "en".
+                    }
+                  }
+                  """ % (type_id, offset)
+
+                  rows = sparql(query)
+
+                  if rows is None:
+                      print("Import unavailable:", type_name)
+                      break
+
+                  if not rows:
+                      break
+
+                  for row in rows:
+                      qid = row["venue"]["value"].split("/")[-1]
+                      name = row.get("venueLabel", {}).get("value", "")
+                      article = row.get("article", {}).get("value", "")
+                      wiki = unquote(article.split("/wiki/")[-1]).replace("_", " ") if article else ""
+
+                      if not name or name == qid:
+                          continue
+
+                      if qid in by_qid:
+                          continue
+
+                      if wiki and normalize(wiki) in by_wiki:
+                          v = by_wiki[normalize(wiki)]
+                          v["qid"] = qid
+                          by_qid[qid] = v
+                          continue
+
+                      v = {
+                          "id": qid,
+                          "qid": qid,
+                          "name": name,
+                          "wiki": wiki,
+                          "type": type_name,
+                          "capacity": 0
+                      }
+
+                      venues.append(v)
+                      by_qid[qid] = v
+
+                      if wiki:
+                          by_wiki[normalize(wiki)] = v
+
+                  print(type_name, offset, len(venues), flush=True)
+
+                  if len(rows) < 500:
+                      break
+
+                  offset += 500
+                  time.sleep(2)
+
+          properties = {
+              "P17": "country",
+              "P131": "city",
+              "P1083": "capacity",
+              "P1619": "opened",
+              "P571": "founded",
+              "P18": "image",
+              "P625": "coords",
+              "P115": "homeVenue",
+              "P466": "team",
+              "P127": "owner",
+              "P137": "operator",
+              "P84": "architect",
+              "P641": "sport",
+              "P118": "league",
+              "P276": "location",
+              "P969": "address",
+              "P856": "website",
+              "P1448": "officialName",
+              "P1932": "namedAs",
+              "P88": "commissionedBy",
+              "P149": "architecture",
+              "P2048": "height",
+              "P2046": "area",
+              "P366": "use"
+          }
+
+          def claims(entity, prop):
+              items = entity.get("claims", {}).get(prop, [])
+              preferred = [
+                  x for x in items
+                  if x.get("rank") == "preferred"
+              ]
+              items = preferred or [
+                  x for x in items
+                  if x.get("rank") != "deprecated"
+              ]
+              return [
+                  x.get("mainsnak", {}).get("datavalue", {}).get("value")
+                  for x in items
+                  if x.get("mainsnak", {}).get("snaktype") == "value"
+              ]
+
+          def fetch_entities(ids):
+              data = get_json(
+                  "https://www.wikidata.org/w/api.php",
+                  {
+                      "action": "wbgetentities",
+                      "ids": "|".join(ids),
+                      "props": "labels|descriptions|claims|sitelinks",
+                      "languages": "en",
+                      "sitefilter": "enwiki",
+                      "format": "json"
+                  }
+              )
+              return data.get("entities", {}) if data else {}
+
+          labels = {}
+
+          def resolve_labels(ids):
+              missing = sorted(set(ids) - set(labels))
+
+              for start in range(0, len(missing), 50):
+                  group = missing[start:start+50]
+
+                  data = get_json(
+                      "https://www.wikidata.org/w/api.php",
+                      {
+                          "action": "wbgetentities",
+                          "ids": "|".join(group),
+                          "props": "labels",
+                          "languages": "en",
+                          "format": "json"
+                      }
+                  )
+
+                  if data:
+                      for qid, entity in data.get("entities", {}).items():
+                          labels[qid] = entity.get("labels", {}).get("en", {}).get("value", qid)
+
+          def convert(value, prop):
+              if isinstance(value, str):
+                  if prop == "P18":
+                      return "https://commons.wikimedia.org/wiki/Special:FilePath/" + quote(value) + "?width=1000"
+                  return value
+
+              if not isinstance(value, dict):
+                  return ""
+
+              if "id" in value:
+                  return labels.get(value["id"], "")
+
+              if "time" in value:
+                  return value["time"].lstrip("+").split("T")[0]
+
+              if "amount" in value:
+                  return value["amount"].lstrip("+")
+
+              if "latitude" in value:
+                  return str(value["latitude"]) + "," + str(value["longitude"])
+
+              if "text" in value:
+                  return value["text"]
+
+              return ""
+
+          ids = list(by_qid)
+          enriched = 0
+
+          for start in range(0, len(ids), 50):
+              group = ids[start:start+50]
+              entities = fetch_entities(group)
+
+              related = []
+
+              for entity in entities.values():
+                  for prop in properties:
+                      for value in claims(entity, prop):
+                          if isinstance(value, dict) and "id" in value:
+                              related.append(value["id"])
+
+              resolve_labels(related)
+
+              for qid, entity in entities.items():
+                  if qid not in by_qid:
+                      continue
+
+                  venue = by_qid[qid]
+
+                  description = entity.get("descriptions", {}).get("en", {}).get("value")
+
+                  if description:
+                      venue["description"] = description
+
+                  wiki = entity.get("sitelinks", {}).get("enwiki", {}).get("title")
+
+                  if wiki:
+                      venue["wiki"] = wiki
+
+                  for prop, field in properties.items():
+                      values = [
+                          convert(v, prop)
+                          for v in claims(entity, prop)
+                      ]
+
+                      values = list(dict.fromkeys(v for v in values if v))
+
+                      if not values:
+                          continue
+
+                      if field == "capacity":
+                          try:
+                              venue[field] = int(float(values[0]))
+                          except ValueError:
+                              pass
+
+                      elif field in ["image", "coords", "opened", "website"]:
+                          venue[field] = values[0]
+
+                      else:
+                          venue[field] = " / ".join(values)
+
+                  aliases = claims(entity, "P1448")
+                  names = [convert(x, "P1448") for x in aliases]
+
+                  if names:
+                      venue["officialName"] = " / ".join(names)
+
+                  enriched += 1
+
+              print("Enriched:", enriched, "/", len(ids), flush=True)
+
+              if start % 500 == 0:
+                  with open("stadiums.json", "w", encoding="utf-8") as f:
+                      json.dump(venues, f, ensure_ascii=False, indent=2)
+
+              time.sleep(1)
+
+          with open("stadiums.json", "w", encoding="utf-8") as f:
+              json.dump(venues, f, ensure_ascii=False, indent=2)
+
+          print("FINAL VENUES:", len(venues))
+          print("ENRICHED:", enriched)
+          PY
+
+      - name: Save expanded database
+        run: |
+          git config user.name "StadiumBase Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add stadiums.json
+          git diff --cached --quiet || git commit -m "StadiumBase 2.0 expanded database"
+          git push
+          
