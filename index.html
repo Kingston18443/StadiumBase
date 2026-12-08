@@ -802,8 +802,30 @@ window.addEventListener("hashchange",()=>{
  window.scrollTo(0,0);
 });
 
-renderRoute();
+
+async function loadDatabase(){
+ try{
+  const response=await fetch("./stadiums.json");
+  if(!response.ok)throw new Error("Database unavailable");
+  const data=await response.json();
+
+  data.forEach(venue=>{
+   const index=stadiums.findIndex(s=>s.id===venue.id);
+   if(index>=0){
+    stadiums[index]={...stadiums[index],...venue};
+   }else{
+    stadiums.push(venue);
+   }
+  });
+ }catch(error){
+  console.warn("Using starter database",error);
+ }
+ renderRoute();
+}
+
+loadDatabase();
 </script>
 </body>
-  </html>
+</html>
+
   
