@@ -1,0 +1,35 @@
+
+[
+  {
+    "id": 1,
+    "name": "Husky Stadium",
+    "city": "Seattle, Washington",
+    "country": "United States",
+    "league": "NCAA Football",
+    "division": "FBS",
+    "conference": "Big Ten",
+    "sport": "Football",
+    "team": "Washington Huskies",
+    "capacity": 70138,
+    "opened": 1920,
+    "surface": "Artificial turf",
+    "type": "Outdoor stadium",
+    "wiki": "Husky Stadium"
+  },
+  {
+    "id": 2,
+    "name": "Autzen Stadium",
+    "city": "Eugene, Oregon",
+    "country": "United States",
+    "league": "NCAA Football",
+    "division": "FBS",
+    "conference": "Big Ten",
+    "sport": "Football",
+    "team": "Oregon Ducks",
+    "capacity": 54000,
+    "opened": 1967,
+    "surface": "Artificial turf",
+    "type": "Outdoor stadium",
+    "wiki": "Autzen Stadium"
+  }
+]
