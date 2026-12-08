@@ -1,0 +1,368 @@
+name: Expand All Worldwide Venues
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stadiumbase-expansion
+  cancel-in-progress: false
+
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install requests
+
+      - name: Expand worldwide database
+        run: |
+          python <<'PY'
+          import requests
+          import json
+          import time
+          import re
+          from urllib.parse import quote
+
+          session = requests.Session()
+          session.headers.update({
+              "User-Agent": "StadiumBase/3.0 (https://github.com/Kingston18443/StadiumBase)"
+          })
+
+          with open("stadiums.json", encoding="utf-8") as f:
+              venues = json.load(f)
+
+          original_count = len(venues)
+
+          def request(url, params):
+              for attempt in range(5):
+                  try:
+                      r = session.get(
+                          url,
+                          params=params,
+                          timeout=120
+                      )
+                      r.raise_for_status()
+                      data = r.json()
+                      if "error" in data:
+                          raise RuntimeError(data["error"])
+                      return data
+                  except Exception as e:
+                      print(e, flush=True)
+                      time.sleep(10 * (attempt + 1))
+              raise RuntimeError("Source unavailable")
+
+          def sparql(query):
+              data = request(
+                  "https://query.wikidata.org/sparql",
+                  {"query": query, "format": "json"}
+              )
+              return data["results"]["bindings"]
+
+          def normalize(value):
+              return str(value or "").lower().replace("_", " ").strip()
+
+          by_qid = {}
+          by_wiki = {}
+
+          for v in venues:
+              qid = str(v.get("qid") or v.get("id", ""))
+              if re.fullmatch(r"Q\d+", qid):
+                  by_qid[qid] = v
+              if v.get("wiki"):
+                  by_wiki[normalize(v["wiki"])] = v
+
+          print("Original venues:", original_count, flush=True)
+
+          query = """
+          SELECT DISTINCT ?type WHERE {
+            VALUES ?root { wd:Q1076486 wd:Q483110 }
+            ?type wdt:P279* ?root.
+          }
+          """
+
+          types = sorted({
+              row["type"]["value"].split("/")[-1]
+              for row in sparql(query)
+          })
+
+          print("Venue classifications:", len(types), flush=True)
+
+          discovered = set()
+
+          for type_id in types:
+              cursor = ""
+
+              while True:
+                  query = """
+                  SELECT DISTINCT ?venue WHERE {
+                    ?venue wdt:P31 wd:%s.
+                    FILTER(STR(?venue) > "%s")
+                  }
+                  ORDER BY STR(?venue)
+                  LIMIT 1000
+                  """ % (type_id, cursor)
+
+                  rows = sparql(query)
+
+                  if not rows:
+                      break
+
+                  for row in rows:
+                      uri = row["venue"]["value"]
+                      qid = uri.split("/")[-1]
+                      if re.fullmatch(r"Q\d+", qid):
+                          discovered.add(qid)
+
+                  cursor = rows[-1]["venue"]["value"]
+
+                  print(
+                      type_id,
+                      "Discovered:",
+                      len(discovered),
+                      flush=True
+                  )
+
+                  if len(rows) < 1000:
+                      break
+
+                  time.sleep(2)
+
+              time.sleep(1)
+
+          new_ids = sorted(discovered - set(by_qid))
+
+          print("Total discovered:", len(discovered))
+          print("New candidates:", len(new_ids))
+
+          properties = {
+              "P17": "country",
+              "P131": "city",
+              "P1083": "capacity",
+              "P1619": "opened",
+              "P571": "founded",
+              "P18": "image",
+              "P466": "team",
+              "P127": "owner",
+              "P137": "operator",
+              "P84": "architect",
+              "P641": "sport",
+              "P118": "league",
+              "P969": "address",
+              "P856": "website",
+              "P1448": "officialName",
+              "P149": "architecture",
+              "P31": "type",
+              "P576": "closed"
+          }
+
+          def fetch_entities(ids, props):
+              data = request(
+                  "https://www.wikidata.org/w/api.php",
+                  {
+                      "action": "wbgetentities",
+                      "ids": "|".join(ids),
+                      "props": props,
+                      "languages": "en",
+                      "sitefilter": "enwiki",
+                      "format": "json"
+                  }
+              )
+              return data.get("entities", {})
+
+          def claims(entity, prop):
+              items = [
+                  c for c in entity.get("claims", {}).get(prop, [])
+                  if c.get("rank") != "deprecated"
+              ]
+
+              preferred = [
+                  c for c in items
+                  if c.get("rank") == "preferred"
+              ]
+
+              return [
+                  c["mainsnak"]["datavalue"]["value"]
+                  for c in preferred or items
+                  if "datavalue" in c.get("mainsnak", {})
+              ]
+
+          labels = {}
+
+          def convert(value, prop):
+              if isinstance(value, str):
+                  if prop == "P18":
+                      return (
+                          "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                          + quote(value)
+                          + "?width=800"
+                      )
+                  return value
+
+              if isinstance(value, dict):
+                  if "id" in value:
+                      return labels.get(value["id"], "")
+                  if "time" in value:
+                      return value["time"].lstrip("+").split("T")[0]
+                  if "amount" in value:
+                      return value["amount"].lstrip("+")
+                  if "text" in value:
+                      return value["text"]
+
+              return ""
+
+          added = 0
+
+          for start in range(0, len(new_ids), 50):
+              group = new_ids[start:start+50]
+
+              entities = fetch_entities(
+                  group,
+                  "labels|descriptions|claims|sitelinks|aliases"
+              )
+
+              related = set()
+
+              for entity in entities.values():
+                  for prop in properties:
+                      for value in claims(entity, prop):
+                          if isinstance(value, dict) and "id" in value:
+                              related.add(value["id"])
+
+              missing = sorted(related - set(labels))
+
+              for i in range(0, len(missing), 50):
+                  results = fetch_entities(
+                      missing[i:i+50],
+                      "labels"
+                  )
+
+                  for qid, entity in results.items():
+                      labels[qid] = entity.get(
+                          "labels", {}
+                      ).get("en", {}).get("value", "")
+
+              for qid, entity in entities.items():
+                  if "missing" in entity:
+                      continue
+
+                  name = entity.get(
+                      "labels", {}
+                  ).get("en", {}).get("value", "")
+
+                  wiki = entity.get(
+                      "sitelinks", {}
+                  ).get("enwiki", {}).get("title", "")
+
+                  if not name:
+                      name = wiki or qid
+
+                  existing = by_qid.get(qid)
+
+                  if not existing and wiki:
+                      existing = by_wiki.get(normalize(wiki))
+
+                  if existing:
+                      existing["qid"] = qid
+                      by_qid[qid] = existing
+                      continue
+
+                  venue = {
+                      "id": qid,
+                      "qid": qid,
+                      "name": name,
+                      "wiki": wiki,
+                      "capacity": 0
+                  }
+
+                  description = entity.get(
+                      "descriptions", {}
+                  ).get("en", {}).get("value", "")
+
+                  if description:
+                      venue["description"] = description
+
+                  aliases = entity.get("aliases", {}).get("en", [])
+
+                  if aliases:
+                      venue["alternateNames"] = " / ".join(
+                          a["value"] for a in aliases
+                      )
+
+                  for prop, field in properties.items():
+                      values = [
+                          convert(v, prop)
+                          for v in claims(entity, prop)
+                      ]
+
+                      values = list(dict.fromkeys(
+                          v for v in values if v
+                      ))
+
+                      if not values:
+                          continue
+
+                      if field == "capacity":
+                          try:
+                              venue[field] = int(float(values[0]))
+                          except ValueError:
+                              pass
+
+                      elif field in [
+                          "image",
+                          "opened",
+                          "website",
+                          "closed"
+                      ]:
+                          venue[field] = values[0]
+
+                      else:
+                          venue[field] = " / ".join(values)
+
+                  venues.append(venue)
+                  by_qid[qid] = venue
+
+                  if wiki:
+                      by_wiki[normalize(wiki)] = venue
+
+                  added += 1
+
+              print(
+                  "Processed:", min(start+50, len(new_ids)),
+                  "/", len(new_ids),
+                  "Total venues:", len(venues),
+                  flush=True
+              )
+
+              time.sleep(1)
+
+          with open("stadiums.json", "w", encoding="utf-8") as f:
+              json.dump(
+                  venues,
+                  f,
+                  ensure_ascii=False,
+                  indent=2
+              )
+
+          print("ORIGINAL VENUES:", original_count)
+          print("NEW VENUES:", added)
+          print("FINAL DATABASE:", len(venues))
+          PY
+
+      - name: Save worldwide database
+        run: |
+          git config user.name "StadiumBase Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add stadiums.json
+          git diff --cached --quiet || git commit -m "Expand all worldwide sports venues"
+          git push
+          
