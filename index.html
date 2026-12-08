@@ -1,0 +1,809 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StadiumBase</title>
+<style>
+*{box-sizing:border-box}
+:root{
+ --bg:#080d0b;
+ --card:#121c17;
+ --green:#35e68a;
+ --muted:#96a89e;
+ --border:#25392e;
+}
+body{
+ margin:0;
+ background:var(--bg);
+ color:white;
+ font-family:Arial,sans-serif;
+}
+header{
+ padding:20px;
+ background:#101913;
+ border-bottom:1px solid var(--border);
+ position:sticky;
+ top:0;
+ z-index:10;
+}
+.logo{
+ font-size:27px;
+ font-weight:900;
+ letter-spacing:-1px;
+ cursor:pointer;
+}
+.logo span{color:var(--green)}
+nav{
+ display:flex;
+ gap:10px;
+ margin-top:15px;
+ overflow-x:auto;
+}
+button,select,input{
+ font:inherit;
+}
+button{
+ cursor:pointer;
+ border:1px solid var(--border);
+ background:#19271f;
+ color:white;
+ padding:11px 15px;
+ border-radius:8px;
+}
+button:hover,.active{
+ background:var(--green);
+ color:#07130c;
+}
+main{
+ max-width:1200px;
+ margin:auto;
+ padding:16px;
+}
+.hero{
+ padding:40px 22px;
+ border:1px solid var(--border);
+ border-radius:16px;
+ background:linear-gradient(120deg,#102c1c,#101713);
+ margin-bottom:20px;
+}
+.hero h1{
+ font-size:36px;
+ margin:0 0 10px;
+}
+.hero p{
+ color:var(--muted);
+ line-height:1.6;
+}
+.green{color:var(--green)}
+.stats{
+ display:grid;
+ grid-template-columns:repeat(3,1fr);
+ gap:10px;
+ margin:20px 0;
+}
+.stat{
+ background:var(--card);
+ border:1px solid var(--border);
+ padding:16px 8px;
+ border-radius:12px;
+ text-align:center;
+}
+.stat strong{
+ display:block;
+ color:var(--green);
+ font-size:24px;
+ margin-bottom:6px;
+}
+.stat small{color:var(--muted)}
+.controls{
+ display:grid;
+ gap:10px;
+ margin:20px 0;
+}
+input,select{
+ width:100%;
+ padding:14px;
+ background:var(--card);
+ color:white;
+ border:1px solid var(--border);
+ border-radius:9px;
+}
+.filters{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:10px;
+}
+.grid{
+ display:grid;
+ grid-template-columns:repeat(auto-fill,minmax(245px,1fr));
+ gap:15px;
+}
+.card{
+ overflow:hidden;
+ background:var(--card);
+ border:1px solid var(--border);
+ border-radius:13px;
+ cursor:pointer;
+}
+.card:hover{border-color:var(--green)}
+.photo{
+ height:180px;
+ background:#192b20;
+ position:relative;
+ overflow:hidden;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ font-size:50px;
+}
+.photo img{
+ width:100%;
+ height:100%;
+ object-fit:cover;
+ position:absolute;
+ inset:0;
+}
+.league{
+ position:absolute;
+ top:10px;
+ left:10px;
+ background:#07110cdd;
+ padding:7px 10px;
+ border-radius:6px;
+ color:var(--green);
+ font-size:12px;
+ font-weight:bold;
+}
+.favorite{
+ position:absolute;
+ right:10px;
+ top:10px;
+ padding:7px 10px;
+ background:#07110cdd;
+ font-size:20px;
+}
+.info{padding:16px}
+.info h3{margin:0 0 8px}
+.muted{
+ color:var(--muted);
+ font-size:14px;
+ line-height:1.5;
+}
+.capacity{
+ font-size:22px;
+ color:var(--green);
+ font-weight:bold;
+ margin-top:15px;
+}
+.detailPhoto{
+ width:100%;
+ height:300px;
+ border-radius:14px;
+ margin:15px 0;
+}
+.detailTitle{
+ font-size:32px;
+ margin-bottom:5px;
+}
+.detailTable{
+ background:var(--card);
+ border:1px solid var(--border);
+ border-radius:12px;
+ overflow:hidden;
+ margin:20px 0;
+}
+.detailRow{
+ display:flex;
+ justify-content:space-between;
+ gap:20px;
+ padding:16px;
+ border-bottom:1px solid var(--border);
+}
+.detailRow:last-child{border:0}
+.detailRow span:first-child{color:var(--muted)}
+.detailRow span:last-child{text-align:right}
+a{color:var(--green)}
+.rankRow{
+ display:flex;
+ align-items:center;
+ gap:14px;
+ background:var(--card);
+ border:1px solid var(--border);
+ border-radius:10px;
+ padding:16px;
+ margin-bottom:9px;
+ cursor:pointer;
+}
+.rank{
+ color:var(--green);
+ font-weight:bold;
+ font-size:23px;
+ min-width:35px;
+}
+.rankInfo{flex:1}
+footer{
+ text-align:center;
+ color:var(--muted);
+ padding:30px;
+ border-top:1px solid var(--border);
+ margin-top:30px;
+ font-size:13px;
+}
+@media(max-width:500px){
+ .hero h1{font-size:28px}
+ .grid{grid-template-columns:1fr}
+ .detailPhoto{height:220px}
+ .detailTitle{font-size:26px}
+}
+</style>
+</head>
+<body>
+
+<header>
+ <div class="logo" onclick="goHome()">
+ 🏟️ Stadium<span>Base</span>
+ </div>
+ <nav>
+  <button id="homeBtn" onclick="goHome()">Explore</button>
+  <button id="rankBtn" onclick="goRankings()">Rankings</button>
+  <button id="favBtn" onclick="goFavorites()">Favorites</button>
+ </nav>
+</header>
+
+<main id="app"></main>
+
+<footer>
+ StadiumBase • Explore the world's sporting venues
+ <br><br>
+ Capacities may vary by configuration.
+ Photos and additional information via Wikipedia.
+</footer>
+
+<script>
+const stadiums=[
+{
+ id:1,
+ name:"Husky Stadium",
+ city:"Seattle, Washington",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Washington Huskies",
+ capacity:70138,
+ opened:1920,
+ surface:"Artificial turf",
+ type:"Outdoor stadium",
+ wiki:"Husky Stadium"
+},
+{
+ id:2,
+ name:"Autzen Stadium",
+ city:"Eugene, Oregon",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Oregon Ducks",
+ capacity:54000,
+ opened:1967,
+ surface:"Artificial turf",
+ type:"Outdoor stadium",
+ wiki:"Autzen Stadium"
+},
+{
+ id:3,
+ name:"Michigan Stadium",
+ city:"Ann Arbor, Michigan",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Michigan Wolverines",
+ capacity:107601,
+ opened:1927,
+ surface:"Artificial turf",
+ type:"Outdoor stadium",
+ wiki:"Michigan Stadium"
+},
+{
+ id:4,
+ name:"Ohio Stadium",
+ city:"Columbus, Ohio",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Ohio State Buckeyes",
+ capacity:102780,
+ opened:1922,
+ surface:"Artificial turf",
+ type:"Outdoor stadium",
+ wiki:"Ohio Stadium"
+},
+{
+ id:5,
+ name:"Beaver Stadium",
+ city:"University Park, Pennsylvania",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Penn State Nittany Lions",
+ capacity:106572,
+ opened:1960,
+ surface:"Natural grass",
+ type:"Outdoor stadium",
+ wiki:"Beaver Stadium"
+},
+{
+ id:6,
+ name:"Tiger Stadium",
+ city:"Baton Rouge, Louisiana",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"LSU Tigers",
+ capacity:102321,
+ opened:1924,
+ surface:"Natural grass",
+ type:"Outdoor stadium",
+ wiki:"Tiger Stadium (Louisiana)"
+},
+{
+ id:7,
+ name:"Kyle Field",
+ city:"College Station, Texas",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"Texas A&M Aggies",
+ capacity:102733,
+ opened:1927,
+ surface:"Natural grass",
+ type:"Outdoor stadium",
+ wiki:"Kyle Field"
+},
+{
+ id:8,
+ name:"Rose Bowl",
+ city:"Pasadena, California",
+ country:"United States",
+ league:"NCAA Football",
+ sport:"Football",
+ team:"UCLA Bruins",
+ capacity:88565,
+ opened:1922,
+ surface:"Natural grass",
+ type:"Outdoor stadium",
+ wiki:"Rose Bowl (stadium)"
+},
+{
+ id:9,
+ name:"Lumen Field",
+ city:"Seattle, Washington",
+ country:"United States",
+ league:"NFL",
+ sport:"Football",
+ team:"Seattle Seahawks / Seattle Sounders FC",
+ capacity:68740,
+ opened:2002,
+ surface:"Artificial turf",
+ type:"Outdoor stadium",
+ wiki:"Lumen Field"
+},
+{
+ id:10,
+ name:"SoFi Stadium",
+ city:"Inglewood, California",
+ country:"United States",
+ league:"NFL",
+ sport:"Football",
+ team:"Los Angeles Rams / Los Angeles Chargers",
+ capacity:70240,
+ opened:2020,
+ surface:"Artificial turf",
+ type:"Covered stadium",
+ wiki:"SoFi Stadium"
+},
+{
+ id:11,
+ name:"Allegiant Stadium",
+ city:"Paradise, Nevada",
+ country:"United States",
+ league:"NFL",
+ sport:"Football",
+ team:"Las Vegas Raiders / UNLV Rebels",
+ capacity:65000,
+ opened:2020,
+ surface:"Grass / Artificial turf",
+ type:"Indoor stadium",
+ wiki:"Allegiant Stadium"
+},
+{
+ id:12,
+ name:"Lambeau Field",
+ city:"Green Bay, Wisconsin",
+ country:"United States",
+ league:"NFL",
+ sport:"Football",
+ team:"Green Bay Packers",
+ capacity:81441,
+ opened:1957,
+ surface:"Hybrid grass",
+ type:"Outdoor stadium",
+ wiki:"Lambeau Field"
+},
+{
+ id:13,
+ name:"Madison Square Garden",
+ city:"New York, New York",
+ country:"United States",
+ league:"NBA / NHL",
+ sport:"Basketball / Hockey",
+ team:"New York Knicks / New York Rangers",
+ capacity:19812,
+ opened:1968,
+ surface:"Hardwood / Ice",
+ type:"Indoor arena",
+ wiki:"Madison Square Garden"
+},
+{
+ id:14,
+ name:"Climate Pledge Arena",
+ city:"Seattle, Washington",
+ country:"United States",
+ league:"NHL / WNBA",
+ sport:"Hockey / Basketball",
+ team:"Seattle Kraken / Seattle Storm",
+ capacity:17151,
+ opened:2021,
+ surface:"Ice / Hardwood",
+ type:"Indoor arena",
+ wiki:"Climate Pledge Arena"
+},
+{
+ id:15,
+ name:"Chase Center",
+ city:"San Francisco, California",
+ country:"United States",
+ league:"NBA / WNBA",
+ sport:"Basketball",
+ team:"Golden State Warriors / Golden State Valkyries",
+ capacity:18064,
+ opened:2019,
+ surface:"Hardwood",
+ type:"Indoor arena",
+ wiki:"Chase Center"
+},
+{
+ id:16,
+ name:"United Center",
+ city:"Chicago, Illinois",
+ country:"United States",
+ league:"NBA / NHL",
+ sport:"Basketball / Hockey",
+ team:"Chicago Bulls / Chicago Blackhawks",
+ capacity:20917,
+ opened:1994,
+ surface:"Hardwood / Ice",
+ type:"Indoor arena",
+ wiki:"United Center"
+},
+{
+ id:17,
+ name:"T-Mobile Park",
+ city:"Seattle, Washington",
+ country:"United States",
+ league:"MLB",
+ sport:"Baseball",
+ team:"Seattle Mariners",
+ capacity:47929,
+ opened:1999,
+ surface:"Natural grass",
+ type:"Retractable-roof ballpark",
+ wiki:"T-Mobile Park"
+},
+{
+ id:18,
+ name:"Dodger Stadium",
+ city:"Los Angeles, California",
+ country:"United States",
+ league:"MLB",
+ sport:"Baseball",
+ team:"Los Angeles Dodgers",
+ capacity:56000,
+ opened:1962,
+ surface:"Natural grass",
+ type:"Outdoor ballpark",
+ wiki:"Dodger Stadium"
+},
+{
+ id:19,
+ name:"Cameron Indoor Stadium",
+ city:"Durham, North Carolina",
+ country:"United States",
+ league:"NCAA Basketball",
+ sport:"Basketball",
+ team:"Duke Blue Devils",
+ capacity:9314,
+ opened:1940,
+ surface:"Hardwood",
+ type:"Indoor arena",
+ wiki:"Cameron Indoor Stadium"
+},
+{
+ id:20,
+ name:"Alaska Airlines Arena",
+ city:"Seattle, Washington",
+ country:"United States",
+ league:"NCAA Basketball",
+ sport:"Basketball",
+ team:"Washington Huskies",
+ capacity:10000,
+ opened:1927,
+ surface:"Hardwood",
+ type:"Indoor arena",
+ wiki:"Alaska Airlines Arena at Hec Edmundson Pavilion"
+}
+];
+
+let favorites=[];
+try{
+ favorites=JSON.parse(localStorage.getItem("stadiumFavorites")||"[]");
+}catch(e){}
+
+let currentPage="home";
+let searchText="";
+let leagueFilter="All";
+let sortMode="name";
+const imageCache={};
+const app=document.getElementById("app");
+
+function num(n){
+ return n.toLocaleString("en-US");
+}
+
+function setNav(active){
+ ["homeBtn","rankBtn","favBtn"].forEach(id=>{
+ document.getElementById(id).classList.toggle("active",id===active);
+ });
+}
+
+function toggleFavorite(id,event){
+ if(event)event.stopPropagation();
+ if(favorites.includes(id)){
+ favorites=favorites.filter(x=>x!==id);
+ }else{
+ favorites.push(id);
+ }
+ try{
+ localStorage.setItem("stadiumFavorites",JSON.stringify(favorites));
+ }catch(e){}
+ renderRoute();
+}
+
+async function loadPhoto(s,element){
+ try{
+ if(!imageCache[s.id]){
+ const url="https://en.wikipedia.org/api/rest_v1/page/summary/"+encodeURIComponent(s.wiki.replaceAll(" ","_"));
+ const response=await fetch(url);
+ if(!response.ok)return;
+ const data=await response.json();
+ imageCache[s.id]=data.originalimage?.source||data.thumbnail?.source||"";
+ }
+ if(imageCache[s.id]&&element.isConnected){
+ const img=document.createElement("img");
+ img.src=imageCache[s.id];
+ img.alt=s.name;
+ img.loading="lazy";
+ img.onerror=()=>img.remove();
+ element.prepend(img);
+ }
+ }catch(e){}
+}
+
+function loadPhotos(){
+ document.querySelectorAll("[data-photo]").forEach(el=>{
+ const s=stadiums.find(x=>x.id===Number(el.dataset.photo));
+ if(s)loadPhoto(s,el);
+ });
+}
+
+function stadiumCard(s){
+ return `
+ <article class="card" onclick="openStadium(${s.id})">
+ <div class="photo" data-photo="${s.id}">
+ 🏟️
+ <span class="league">${s.league}</span>
+ <button class="favorite"
+ onclick="toggleFavorite(${s.id},event)"
+ aria-label="Toggle favorite">
+ ${favorites.includes(s.id)?"★":"☆"}
+ </button>
+ </div>
+ <div class="info">
+ <h3>${s.name}</h3>
+ <div class="muted">${s.city}</div>
+ <div class="muted">${s.team}</div>
+ <div class="capacity">${num(s.capacity)}</div>
+ <div class="muted">Seating capacity</div>
+ </div>
+ </article>`;
+}
+
+function controls(){
+ const leagues=[...new Set(stadiums.map(s=>s.league))].sort();
+ return `
+ <div class="controls">
+ <input id="search" type="search"
+ placeholder="Search stadiums, teams or cities..."
+ oninput="searchText=this.value;updateGrid()">
+ <div class="filters">
+ <select id="league" onchange="leagueFilter=this.value;updateGrid()">
+ <option value="All">All leagues</option>
+ ${leagues.map(l=>`<option>${l}</option>`).join("")}
+ </select>
+ <select id="sort" onchange="sortMode=this.value;updateGrid()">
+ <option value="name">Name A–Z</option>
+ <option value="largest">Largest capacity</option>
+ <option value="smallest">Smallest capacity</option>
+ <option value="oldest">Oldest venues</option>
+ <option value="newest">Newest venues</option>
+ </select>
+ </div>
+ </div>`;
+}
+
+function showHome(){
+ currentPage="home";
+ setNav("homeBtn");
+ app.innerHTML=`
+ <section class="hero">
+ <div class="green">THE VENUE DATABASE</div>
+ <h1>Every stadium.<br><span class="green">Every sport.</span></h1>
+ <p>Explore iconic stadiums, arenas and ballparks across the world.</p>
+ </section>
+ <div class="stats">
+ <div class="stat"><strong>${stadiums.length}</strong><small>Venues</small></div>
+ <div class="stat"><strong>${new Set(stadiums.map(s=>s.league)).size}</strong><small>Categories</small></div>
+ <div class="stat"><strong>${favorites.length}</strong><small>Favorites</small></div>
+ </div>
+ ${controls()}
+ <p id="resultCount" class="muted"></p>
+ <div class="grid" id="stadiumGrid"></div>`;
+ document.getElementById("search").value=searchText;
+ document.getElementById("league").value=leagueFilter;
+ document.getElementById("sort").value=sortMode;
+ updateGrid();
+}
+
+function updateGrid(){
+ const q=searchText.toLowerCase().trim();
+ let results=stadiums.filter(s=>{
+ const matches=[s.name,s.city,s.team,s.league,s.sport,s.country]
+ .join(" ").toLowerCase().includes(q);
+ return matches&&(leagueFilter==="All"||s.league===leagueFilter);
+ });
+ results.sort((a,b)=>{
+ if(sortMode==="largest")return b.capacity-a.capacity;
+ if(sortMode==="smallest")return a.capacity-b.capacity;
+ if(sortMode==="oldest")return a.opened-b.opened;
+ if(sortMode==="newest")return b.opened-a.opened;
+ return a.name.localeCompare(b.name);
+ });
+ document.getElementById("resultCount").textContent=
+ results.length+" venues found";
+ document.getElementById("stadiumGrid").innerHTML=
+ results.length?results.map(stadiumCard).join(""):
+ "<p>No matching venues found.</p>";
+ loadPhotos();
+}
+
+function showStadium(id){
+ const s=stadiums.find(x=>x.id===id);
+ if(!s){showHome();return;}
+ currentPage="detail";
+ setNav("");
+ const rows=[
+ ["Location",s.city],
+ ["Country",s.country],
+ ["Home teams",s.team],
+ ["League",s.league],
+ ["Sport",s.sport],
+ ["Capacity",num(s.capacity)],
+ ["Opened / Reopened",s.opened],
+ ["Playing surface",s.surface],
+ ["Venue type",s.type]
+ ];
+ app.innerHTML=`
+ <button onclick="goHome()">← All stadiums</button>
+ <h1 class="detailTitle">${s.name}</h1>
+ <div class="muted">${s.city}, ${s.country}</div>
+ <div class="photo detailPhoto" data-photo="${s.id}">🏟️</div>
+ <button onclick="toggleFavorite(${s.id},event)">
+ ${favorites.includes(s.id)?"★ Remove favorite":"☆ Add to favorites"}
+ </button>
+ <h2>Venue information</h2>
+ <div class="detailTable">
+ ${rows.map(r=>`
+ <div class="detailRow">
+ <span>${r[0]}</span>
+ <span>${r[1]}</span>
+ </div>`).join("")}
+ </div>
+ <h2>Location</h2>
+ <p class="muted">${s.city}, ${s.country}</p>
+ <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.name+" "+s.city)}"
+ target="_blank" rel="noopener">View stadium on Google Maps</a>
+ <h2>More information</h2>
+ <a href="https://en.wikipedia.org/wiki/${encodeURIComponent(s.wiki.replaceAll(" ","_"))}"
+ target="_blank" rel="noopener">Wikipedia venue history and photo credits</a>`;
+ loadPhotos();
+}
+
+function showRankings(){
+ currentPage="rankings";
+ setNav("rankBtn");
+ const sorted=[...stadiums].sort((a,b)=>b.capacity-a.capacity);
+ app.innerHTML=`
+ <h1>Capacity Rankings</h1>
+ <p class="muted">All StadiumBase venues ranked by seating capacity.</p>
+ ${sorted.map((s,i)=>`
+ <div class="rankRow" onclick="openStadium(${s.id})">
+ <div class="rank">${i+1}</div>
+ <div class="rankInfo">
+ <strong>${s.name}</strong>
+ <div class="muted">${s.team}</div>
+ <div class="muted">${s.league}</div>
+ </div>
+ <strong class="green">${num(s.capacity)}</strong>
+ </div>`).join("")}`;
+}
+
+function showFavorites(){
+ currentPage="favorites";
+ setNav("favBtn");
+ const list=stadiums.filter(s=>favorites.includes(s.id));
+ app.innerHTML=`
+ <h1>My Favorites</h1>
+ <p class="muted">${list.length} saved venues</p>
+ <div class="grid">
+ ${list.length?list.map(stadiumCard).join(""):
+ "<p>No favorites yet. Tap the star on any stadium to save it.</p>"}
+ </div>`;
+ loadPhotos();
+}
+
+function goHome(){
+ location.hash="home";
+}
+function goRankings(){
+ location.hash="rankings";
+}
+function goFavorites(){
+ location.hash="favorites";
+}
+function openStadium(id){
+ location.hash="stadium/"+id;
+}
+function renderRoute(){
+ const route=location.hash.slice(1);
+ if(route==="rankings"){
+ showRankings();
+ }else if(route==="favorites"){
+ showFavorites();
+ }else if(route.startsWith("stadium/")){
+ showStadium(Number(route.split("/")[1]));
+ }else{
+ showHome();
+ }
+}
+
+window.addEventListener("hashchange",()=>{
+ renderRoute();
+ window.scrollTo(0,0);
+});
+
+renderRoute();
+</script>
+</body>
+  </html>
+  
